@@ -1,0 +1,474 @@
+from fastapi import FastAPI, APIRouter, HTTPException, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from dotenv import load_dotenv
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+import os
+import logging
+from pathlib import Path
+from pydantic import BaseModel, EmailStr
+from typing import List, Optional
+from datetime import datetime, timedelta
+import bcrypt
+import jwt
+from bson import ObjectId
+
+ROOT_DIR = Path(__file__).parent
+load_dotenv(ROOT_DIR / '.env')
+
+# MongoDB connection
+mongo_url = os.environ['MONGO_URL']
+client = AsyncIOMotorClient(mongo_url)
+db = client[os.environ['DB_NAME']]
+
+# JWT Configuration
+SECRET_KEY = os.getenv('JWT_SECRET', 'plusfit-secret-key-change-in-production')
+ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_HOURS = 24 * 30  # 30 days
+
+# Create the main app
+app = FastAPI(title="PlusFit API")
+api_router = APIRouter(prefix="/api")
+security = HTTPBearer()
+
+# ==================== MODELS ====================
+
+class UserRegister(BaseModel):
+    name: str
+    email: EmailStr
+    password: str
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class UserResponse(BaseModel):
+    id: str
+    name: str
+    email: str
+    plsc_balance: float
+    total_steps: int
+    is_subscribed: bool
+    created_at: str
+
+class StepUpdate(BaseModel):
+    steps: int
+    date: str  # YYYY-MM-DD format
+
+class TransferRequest(BaseModel):
+    to_email: str
+    amount: float
+
+class TransactionResponse(BaseModel):
+    id: str
+    type: str
+    amount: float
+    description: str
+    timestamp: str
+    balance_after: float
+
+class LeaderboardUser(BaseModel):
+    name: str
+    total_steps: int
+    plsc_balance: float
+    rank: int
+
+# ==================== HELPER FUNCTIONS ====================
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+
+def verify_password(password: str, hashed: str) -> bool:
+    return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
+
+def create_access_token(user_id: str) -> str:
+    expire = datetime.utcnow() + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
+    to_encode = {"sub": user_id, "exp": expire}
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    try:
+        token = credentials.credentials
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        user_id = payload.get("sub")
+        if user_id is None:
+            raise HTTPException(status_code=401, detail="Invalid token")
+        
+        user = await db.users.find_one({"_id": ObjectId(user_id)})
+        if user is None:
+            raise HTTPException(status_code=401, detail="User not found")
+        return user
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except Exception as e:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+async def create_transaction(user_id: str, trans_type: str, amount: float, description: str, balance_after: float):
+    transaction = {
+        "user_id": user_id,
+        "type": trans_type,
+        "amount": amount,
+        "description": description,
+        "balance_after": balance_after,
+        "timestamp": datetime.utcnow()
+    }
+    await db.transactions.insert_one(transaction)
+
+# ==================== AUTH ENDPOINTS ====================
+
+@api_router.post("/auth/register")
+async def register(user: UserRegister):
+    # Check if user exists
+    existing_user = await db.users.find_one({"email": user.email})
+    if existing_user:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    
+    # Create new user with 0.25 PLSC bonus
+    new_user = {
+        "name": user.name,
+        "email": user.email,
+        "password": hash_password(user.password),
+        "plsc_balance": 0.25,
+        "total_steps": 0,
+        "is_subscribed": False,
+        "subscription_end": None,
+        "created_at": datetime.utcnow()
+    }
+    
+    result = await db.users.insert_one(new_user)
+    user_id = str(result.inserted_id)
+    
+    # Create registration bonus transaction
+    await create_transaction(
+        user_id=user_id,
+        trans_type="bonus",
+        amount=0.25,
+        description="Registration bonus",
+        balance_after=0.25
+    )
+    
+    token = create_access_token(user_id)
+    
+    return {
+        "message": "Registration successful",
+        "token": token,
+        "user": {
+            "id": user_id,
+            "name": new_user["name"],
+            "email": new_user["email"],
+            "plsc_balance": 0.25,
+            "total_steps": 0,
+            "is_subscribed": False
+        }
+    }
+
+@api_router.post("/auth/login")
+async def login(user: UserLogin):
+    # Find user
+    db_user = await db.users.find_one({"email": user.email})
+    if not db_user or not verify_password(user.password, db_user["password"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    user_id = str(db_user["_id"])
+    token = create_access_token(user_id)
+    
+    return {
+        "message": "Login successful",
+        "token": token,
+        "user": {
+            "id": user_id,
+            "name": db_user["name"],
+            "email": db_user["email"],
+            "plsc_balance": db_user["plsc_balance"],
+            "total_steps": db_user["total_steps"],
+            "is_subscribed": db_user.get("is_subscribed", False)
+        }
+    }
+
+@api_router.get("/auth/me")
+async def get_me(current_user = Depends(get_current_user)):
+    return {
+        "id": str(current_user["_id"]),
+        "name": current_user["name"],
+        "email": current_user["email"],
+        "plsc_balance": current_user["plsc_balance"],
+        "total_steps": current_user["total_steps"],
+        "is_subscribed": current_user.get("is_subscribed", False),
+        "created_at": current_user["created_at"].isoformat()
+    }
+
+# ==================== STEPS ENDPOINTS ====================
+
+@api_router.post("/steps/update")
+async def update_steps(step_data: StepUpdate, current_user = Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    
+    # Check if steps already recorded for this date
+    existing = await db.steps_history.find_one({
+        "user_id": user_id,
+        "date": step_data.date
+    })
+    
+    if existing:
+        # Update existing record
+        old_steps = existing["steps"]
+        new_steps = step_data.steps
+        step_difference = new_steps - old_steps
+        
+        if step_difference > 0:
+            # Calculate PLSC earned (100,000 steps = 1 PLSC)
+            plsc_earned = step_difference / 100000
+            
+            # Update user's balance and total steps
+            new_balance = current_user["plsc_balance"] + plsc_earned
+            new_total_steps = current_user["total_steps"] + step_difference
+            
+            await db.users.update_one(
+                {"_id": ObjectId(user_id)},
+                {"$set": {
+                    "plsc_balance": new_balance,
+                    "total_steps": new_total_steps
+                }}
+            )
+            
+            # Update steps history
+            await db.steps_history.update_one(
+                {"_id": existing["_id"]},
+                {"$set": {
+                    "steps": new_steps,
+                    "plsc_earned": existing["plsc_earned"] + plsc_earned,
+                    "updated_at": datetime.utcnow()
+                }}
+            )
+            
+            # Create transaction
+            if plsc_earned > 0:
+                await create_transaction(
+                    user_id=user_id,
+                    trans_type="earned",
+                    amount=plsc_earned,
+                    description=f"Earned from {step_difference} steps",
+                    balance_after=new_balance
+                )
+            
+            return {
+                "message": "Steps updated",
+                "steps_added": step_difference,
+                "plsc_earned": plsc_earned,
+                "new_balance": new_balance,
+                "total_steps": new_total_steps
+            }
+    else:
+        # Create new record
+        plsc_earned = step_data.steps / 100000
+        new_balance = current_user["plsc_balance"] + plsc_earned
+        new_total_steps = current_user["total_steps"] + step_data.steps
+        
+        await db.users.update_one(
+            {"_id": ObjectId(user_id)},
+            {"$set": {
+                "plsc_balance": new_balance,
+                "total_steps": new_total_steps
+            }}
+        )
+        
+        # Create steps history
+        await db.steps_history.insert_one({
+            "user_id": user_id,
+            "date": step_data.date,
+            "steps": step_data.steps,
+            "plsc_earned": plsc_earned,
+            "created_at": datetime.utcnow()
+        })
+        
+        # Create transaction
+        if plsc_earned > 0:
+            await create_transaction(
+                user_id=user_id,
+                trans_type="earned",
+                amount=plsc_earned,
+                description=f"Earned from {step_data.steps} steps",
+                balance_after=new_balance
+            )
+        
+        return {
+            "message": "Steps recorded",
+            "steps": step_data.steps,
+            "plsc_earned": plsc_earned,
+            "new_balance": new_balance,
+            "total_steps": new_total_steps
+        }
+    
+    return {"message": "No changes"}
+
+@api_router.get("/steps/history")
+async def get_steps_history(current_user = Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    history = await db.steps_history.find(
+        {"user_id": user_id}
+    ).sort("date", -1).limit(30).to_list(30)
+    
+    return [{
+        "date": h["date"],
+        "steps": h["steps"],
+        "plsc_earned": h["plsc_earned"]
+    } for h in history]
+
+# ==================== TRANSACTION ENDPOINTS ====================
+
+@api_router.get("/transactions")
+async def get_transactions(current_user = Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    transactions = await db.transactions.find(
+        {"user_id": user_id}
+    ).sort("timestamp", -1).limit(50).to_list(50)
+    
+    return [{
+        "id": str(t["_id"]),
+        "type": t["type"],
+        "amount": t["amount"],
+        "description": t["description"],
+        "timestamp": t["timestamp"].isoformat(),
+        "balance_after": t["balance_after"]
+    } for t in transactions]
+
+@api_router.post("/transactions/transfer")
+async def transfer_coins(transfer: TransferRequest, current_user = Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    
+    # Validate amount
+    if transfer.amount <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be positive")
+    
+    if current_user["plsc_balance"] < transfer.amount:
+        raise HTTPException(status_code=400, detail="Insufficient balance")
+    
+    # Find recipient
+    recipient = await db.users.find_one({"email": transfer.to_email})
+    if not recipient:
+        raise HTTPException(status_code=404, detail="Recipient not found")
+    
+    if str(recipient["_id"]) == user_id:
+        raise HTTPException(status_code=400, detail="Cannot transfer to yourself")
+    
+    # Update sender balance
+    new_sender_balance = current_user["plsc_balance"] - transfer.amount
+    await db.users.update_one(
+        {"_id": ObjectId(user_id)},
+        {"$set": {"plsc_balance": new_sender_balance}}
+    )
+    
+    # Update recipient balance
+    new_recipient_balance = recipient["plsc_balance"] + transfer.amount
+    await db.users.update_one(
+        {"_id": recipient["_id"]},
+        {"$set": {"plsc_balance": new_recipient_balance}}
+    )
+    
+    # Create transactions
+    await create_transaction(
+        user_id=user_id,
+        trans_type="transfer_out",
+        amount=-transfer.amount,
+        description=f"Transferred to {recipient['name']}",
+        balance_after=new_sender_balance
+    )
+    
+    await create_transaction(
+        user_id=str(recipient["_id"]),
+        trans_type="transfer_in",
+        amount=transfer.amount,
+        description=f"Received from {current_user['name']}",
+        balance_after=new_recipient_balance
+    )
+    
+    return {
+        "message": "Transfer successful",
+        "amount": transfer.amount,
+        "to": recipient["name"],
+        "new_balance": new_sender_balance
+    }
+
+# ==================== LEADERBOARD ====================
+
+@api_router.get("/leaderboard/steps")
+async def get_steps_leaderboard():
+    users = await db.users.find().sort("total_steps", -1).limit(50).to_list(50)
+    
+    leaderboard = []
+    for idx, user in enumerate(users):
+        leaderboard.append({
+            "name": user["name"],
+            "total_steps": user["total_steps"],
+            "plsc_balance": user["plsc_balance"],
+            "rank": idx + 1
+        })
+    
+    return leaderboard
+
+@api_router.get("/leaderboard/coins")
+async def get_coins_leaderboard():
+    users = await db.users.find().sort("plsc_balance", -1).limit(50).to_list(50)
+    
+    leaderboard = []
+    for idx, user in enumerate(users):
+        leaderboard.append({
+            "name": user["name"],
+            "total_steps": user["total_steps"],
+            "plsc_balance": user["plsc_balance"],
+            "rank": idx + 1
+        })
+    
+    return leaderboard
+
+# ==================== SUBSCRIPTION ====================
+
+@api_router.post("/subscription/subscribe")
+async def subscribe(current_user = Depends(get_current_user)):
+    user_id = str(current_user["_id"])
+    
+    # Mock payment - in production, integrate with Razorpay
+    subscription_end = datetime.utcnow() + timedelta(days=365)
+    
+    await db.users.update_one(
+        {"_id": ObjectId(user_id)},
+        {"$set": {
+            "is_subscribed": True,
+            "subscription_end": subscription_end
+        }}
+    )
+    
+    return {
+        "message": "Subscription successful",
+        "is_subscribed": True,
+        "subscription_end": subscription_end.isoformat()
+    }
+
+@api_router.get("/subscription/status")
+async def get_subscription_status(current_user = Depends(get_current_user)):
+    return {
+        "is_subscribed": current_user.get("is_subscribed", False),
+        "subscription_end": current_user.get("subscription_end").isoformat() if current_user.get("subscription_end") else None
+    }
+
+# Include the router
+app.include_router(api_router)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_credentials=True,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+@app.on_event("shutdown")
+async def shutdown_db_client():
+    client.close()
