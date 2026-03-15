@@ -22,7 +22,7 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 # JWT Configuration
-SECRET_KEY = os.getenv('JWT_SECRET', 'plusfit-secret-key-change-in-production')
+SECRET_KEY = os.environ['JWT_SECRET']
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 24 * 30  # 30 days
 
@@ -94,7 +94,10 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         if user_id is None:
             raise HTTPException(status_code=401, detail="Invalid token")
         
-        user = await db.users.find_one({"_id": ObjectId(user_id)})
+        user = await db.users.find_one(
+            {"_id": ObjectId(user_id)},
+            {"_id": 1, "name": 1, "email": 1, "plsc_balance": 1, "total_steps": 1, "is_subscribed": 1, "password": 1, "subscription_end": 1, "created_at": 1}
+        )
         if user is None:
             raise HTTPException(status_code=401, detail="User not found")
         return user
@@ -393,7 +396,10 @@ async def transfer_coins(transfer: TransferRequest, current_user = Depends(get_c
 
 @api_router.get("/leaderboard/steps")
 async def get_steps_leaderboard():
-    users = await db.users.find().sort("total_steps", -1).limit(50).to_list(50)
+    users = await db.users.find(
+        {},
+        {"name": 1, "total_steps": 1, "plsc_balance": 1}
+    ).sort("total_steps", -1).limit(50).to_list(50)
     
     leaderboard = []
     for idx, user in enumerate(users):
@@ -408,7 +414,10 @@ async def get_steps_leaderboard():
 
 @api_router.get("/leaderboard/coins")
 async def get_coins_leaderboard():
-    users = await db.users.find().sort("plsc_balance", -1).limit(50).to_list(50)
+    users = await db.users.find(
+        {},
+        {"name": 1, "total_steps": 1, "plsc_balance": 1}
+    ).sort("plsc_balance", -1).limit(50).to_list(50)
     
     leaderboard = []
     for idx, user in enumerate(users):
