@@ -21,6 +21,9 @@ interface AuthContextType {
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  forgotPassword: (email: string) => Promise<string>;
+  resetPassword: (token: string, newPassword: string) => Promise<void>;
+  googleLogin: (sessionId: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -112,8 +115,49 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const forgotPassword = async (email: string): Promise<string> => {
+    try {
+      const response = await axios.post(`${API_URL}/api/auth/forgot-password`, {
+        email
+      });
+      
+      return response.data.reset_link || '';
+    } catch (error: any) {
+      throw new Error(error.response?.data?.detail || 'Failed to send reset link');
+    }
+  };
+
+  const resetPassword = async (token: string, newPassword: string) => {
+    try {
+      await axios.post(`${API_URL}/api/auth/reset-password`, {
+        token,
+        new_password: newPassword
+      });
+    } catch (error: any) {
+      throw new Error(error.response?.data?.detail || 'Failed to reset password');
+    }
+  };
+
+  const googleLogin = async (sessionId: string) => {
+    try {
+      const response = await axios.post(`${API_URL}/api/auth/google`, {
+        session_id: sessionId
+      });
+      
+      const { token: newToken, user: newUser } = response.data;
+      
+      await AsyncStorage.setItem('token', newToken);
+      await AsyncStorage.setItem('user', JSON.stringify(newUser));
+      
+      setToken(newToken);
+      setUser(newUser);
+    } catch (error: any) {
+      throw new Error(error.response?.data?.detail || 'Google login failed');
+    }
+  };
+
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, token, loading, login, register, logout, refreshUser, forgotPassword, resetPassword, googleLogin }}>
       {children}
     </AuthContext.Provider>
   );
