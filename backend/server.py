@@ -307,6 +307,16 @@ async def update_steps(step_data: StepUpdate, current_user = Depends(get_current
                 balance_after=new_balance
             )
         
+        # Save location if provided
+        if step_data.latitude is not None and step_data.longitude is not None:
+            await db.user_locations.insert_one({
+                "user_id": user_id,
+                "latitude": step_data.latitude,
+                "longitude": step_data.longitude,
+                "steps": step_data.steps,
+                "timestamp": datetime.utcnow()
+            })
+        
         return {
             "message": "Steps recorded",
             "steps": step_data.steps,
@@ -471,6 +481,66 @@ async def get_subscription_status(current_user = Depends(get_current_user)):
     return {
         "is_subscribed": current_user.get("is_subscribed", False),
         "subscription_end": current_user.get("subscription_end").isoformat() if current_user.get("subscription_end") else None
+    }
+
+# ==================== PUBLIC CONTENT ENDPOINTS ====================
+
+@api_router.get("/content/blogs")
+async def get_published_blogs(limit: int = 10):
+    blogs = await db.blogs.find(
+        {"published": True}
+    ).sort("created_at", -1).limit(limit).to_list(limit)
+    
+    return [{
+        "id": str(b["_id"]),
+        "title": b["title"],
+        "content": b["content"],
+        "author": b["author"],
+        "image_url": b.get("image_url"),
+        "created_at": b["created_at"].isoformat()
+    } for b in blogs]
+
+@api_router.get("/content/diet-plans")
+async def get_diet_plans():
+    plans = await db.diet_plans.find().sort("created_at", -1).limit(20).to_list(20)
+    
+    return [{
+        "id": str(p["_id"]),
+        "title": p["title"],
+        "description": p["description"],
+        "meals": p["meals"],
+        "total_calories": p["total_calories"],
+        "image_url": p.get("image_url")
+    } for p in plans]
+
+@api_router.get("/content/advertisements")
+async def get_active_advertisements():
+    ads = await db.advertisements.find(
+        {"active": True}
+    ).sort("created_at", -1).limit(10).to_list(10)
+    
+    return [{
+        "id": str(a["_id"]),
+        "title": a["title"],
+        "description": a["description"],
+        "image_url": a["image_url"],
+        "link_url": a.get("link_url")
+    } for a in ads]
+
+@api_router.get("/content/settings")
+async def get_public_settings():
+    settings = await db.settings.find_one({"type": "app_settings"})
+    if not settings:
+        return {
+            "reward_rate": 100000,
+            "daily_goal_steps": 10000,
+            "subscription_price": 10
+        }
+    
+    return {
+        "reward_rate": settings.get("reward_rate", 100000),
+        "daily_goal_steps": settings.get("daily_goal_steps", 10000),
+        "subscription_price": settings.get("subscription_price", 10)
     }
 
 # Include the router
