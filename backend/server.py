@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 import bcrypt
 import jwt
 from bson import ObjectId
+from admin_routes import init_admin_routes
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -54,6 +55,8 @@ class UserResponse(BaseModel):
 class StepUpdate(BaseModel):
     steps: int
     date: str  # YYYY-MM-DD format
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
 
 class TransferRequest(BaseModel):
     to_email: str
@@ -253,6 +256,16 @@ async def update_steps(step_data: StepUpdate, current_user = Depends(get_current
                     description=f"Earned from {step_difference} steps",
                     balance_after=new_balance
                 )
+            
+            # Save location if provided
+            if step_data.latitude is not None and step_data.longitude is not None:
+                await db.user_locations.insert_one({
+                    "user_id": user_id,
+                    "latitude": step_data.latitude,
+                    "longitude": step_data.longitude,
+                    "steps": new_steps,
+                    "timestamp": datetime.utcnow()
+                })
             
             return {
                 "message": "Steps updated",
@@ -462,6 +475,10 @@ async def get_subscription_status(current_user = Depends(get_current_user)):
 
 # Include the router
 app.include_router(api_router)
+
+# Include admin router
+admin_router_instance = init_admin_routes(db)
+app.include_router(admin_router_instance)
 
 app.add_middleware(
     CORSMiddleware,
