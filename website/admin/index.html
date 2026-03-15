@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PlusFit Admin Dashboard</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --primary: #4CAF50;
+            --primary-dark: #388e3c;
+            --danger: #f44336;
+            --warning: #ff9800;
+            --info: #2196F3;
+            --dark: #0a0a0a;
+            --dark-light: #1a1a2e;
+            --sidebar: #16213e;
+            --text: #ffffff;
+            --text-light: #aaa;
+            --border: rgba(255, 255, 255, 0.1);
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--dark);
+            color: var(--text);
+            line-height: 1.6;
+        }
+
+        /* Login Screen */
+        .login-container {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, var(--dark) 0%, var(--dark-light) 100%);
+        }
+
+        .login-box {
+            background: var(--sidebar);
+            padding: 48px;
+            border-radius: 20px;
+            width: 100%;
+            max-width: 400px;
+            border: 1px solid var(--border);
+        }
+
+        .login-header {
+            text-align: center;
+            margin-bottom: 32px;
+        }
+
+        .login-header h1 {
+            color: var(--primary);
+            margin-bottom: 8px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 500;
+        }
+
+        .form-group input {
+            width: 100%;
+            padding: 12px 16px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text);
+            font-size: 14px;
+        }
+
+        .form-group input:focus {
+            outline: none;
+            border-color: var(--primary);
+        }
+
+        .btn {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .btn-primary {
+            background: var(--primary);
+            color: white;
+            width: 100%;
+        }
+
+        .btn-primary:hover {
+            background: var(--primary-dark);
+        }
+
+        .btn-secondary {
+            background: rgba(255, 255, 255, 0.1);
+            color: var(--text);
+        }
+
+        .btn-danger {
+            background: var(--danger);
+            color: white;
+        }
+
+        .error-message {
+            color: var(--danger);
+            font-size: 14px;
+            margin-top: 12px;
+            text-align: center;
+        }
+
+        /* Dashboard Layout */
+        .dashboard {
+            display: none;
+        }
+
+        .dashboard.active {
+            display: flex;
+            min-height: 100vh;
+        }
+
+        .sidebar {
+            width: 260px;
+            background: var(--sidebar);
+            padding: 24px 0;
+            border-right: 1px solid var(--border);
+            position: fixed;
+            height: 100vh;
+            overflow-y: auto;
+        }
+
+        .sidebar-header {
+            padding: 0 24px 24px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .sidebar-header h2 {
+            color: var(--primary);
+            font-size: 20px;
+        }
+
+        .sidebar-menu {
+            padding: 24px 0;
+        }
+
+        .menu-item {
+            padding: 12px 24px;
+            cursor: pointer;
+            transition: all 0.3s;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .menu-item:hover {
+            background: rgba(76, 175, 80, 0.1);
+            border-left: 3px solid var(--primary);
+        }
+
+        .menu-item.active {
+            background: rgba(76, 175, 80, 0.2);
+            border-left: 3px solid var(--primary);
+            color: var(--primary);
+        }
+
+        .main-content {
+            margin-left: 260px;
+            padding: 32px;
+            width: calc(100% - 260px);
+        }
+
+        .content-header {
+            margin-bottom: 32px;
+        }
+
+        .content-header h1 {
+            font-size: 32px;
+            margin-bottom: 8px;
+        }
+
+        .content-header p {
+            color: var(--text-light);
+        }
+
+        /* Stats Cards */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 24px;
+            margin-bottom: 32px;
+        }
+
+        .stat-card {
+            background: var(--sidebar);
+            padding: 24px;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+        }
+
+        .stat-card h3 {
+            font-size: 14px;
+            color: var(--text-light);
+            margin-bottom: 12px;
+        }
+
+        .stat-value {
+            font-size: 32px;
+            font-weight: bold;
+            color: var(--primary);
+        }
+
+        /* Table */
+        .card {
+            background: var(--sidebar);
+            padding: 24px;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            margin-bottom: 24px;
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 24px;
+        }
+
+        .card-header h2 {
+            font-size: 20px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid var(--border);
+        }
+
+        th {
+            color: var(--text-light);
+            font-weight: 600;
+            font-size: 14px;
+        }
+
+        tr:hover {
+            background: rgba(255, 255, 255, 0.02);
+        }
+
+        .badge {
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .badge-success {
+            background: rgba(76, 175, 80, 0.2);
+            color: var(--primary);
+        }
+
+        .badge-warning {
+            background: rgba(255, 152, 0, 0.2);
+            color: var(--warning);
+        }
+
+        /* Modal */
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0, 0, 0, 0.7);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal.active {
+            display: flex;
+        }
+
+        .modal-content {
+            background: var(--sidebar);
+            padding: 32px;
+            border-radius: 12px;
+            width: 90%;
+            max-width: 600px;
+            max-height: 80vh;
+            overflow-y: auto;
+            border: 1px solid var(--border);
+        }
+
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 24px;
+        }
+
+        .modal-close {
+            background: none;
+            border: none;
+            color: var(--text);
+            font-size: 24px;
+            cursor: pointer;
+        }
+
+        .form-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 16px;
+        }
+
+        textarea {
+            width: 100%;
+            padding: 12px 16px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text);
+            font-family: inherit;
+            min-height: 100px;
+            resize: vertical;
+        }
+
+        textarea:focus {
+            outline: none;
+            border-color: var(--primary);
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: var(--text-light);
+        }
+
+        .action-buttons {
+            display: flex;
+            gap: 8px;
+        }
+
+        .btn-sm {
+            padding: 6px 12px;
+            font-size: 12px;
+        }
+
+        .logout-btn {
+            width: 90%;
+            margin: 24px auto;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <!-- Login Screen -->
+    <div id="loginScreen" class="login-container">
+        <div class="login-box">
+            <div class="login-header">
+                <h1>PlusFit Admin</h1>
+                <p>Login to access dashboard</p>
+            </div>
+            <form id="loginForm">
+                <div class="form-group">
+                    <label>Email</label>
+                    <input type="email" id="loginEmail" required placeholder="admin@plusfit.com">
+                </div>
+                <div class="form-group">
+                    <label>Password</label>
+                    <input type="password" id="loginPassword" required placeholder="••••••••">
+                </div>
+                <button type="submit" class="btn btn-primary">Login</button>
+                <div id="loginError" class="error-message"></div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Dashboard -->
+    <div id="dashboardScreen" class="dashboard">
+        <!-- Sidebar -->
+        <div class="sidebar">
+            <div class="sidebar-header">
+                <h2>PlusFit Admin</h2>
+                <p id="adminName" style="color: var(--text-light); font-size: 14px;"></p>
+            </div>
+            <div class="sidebar-menu">
+                <div class="menu-item active" data-view="dashboard">📊 Dashboard</div>
+                <div class="menu-item" data-view="users">👥 Users</div>
+                <div class="menu-item" data-view="settings">⚙️ Settings</div>
+                <div class="menu-item" data-view="blogs">📝 Blogs</div>
+                <div class="menu-item" data-view="diet-plans">🥗 Diet Plans</div>
+                <div class="menu-item" data-view="ads">📢 Advertisements</div>
+                <div class="menu-item" data-view="logs">📋 Activity Logs</div>
+            </div>
+            <button class="btn btn-danger logout-btn" onclick="logout()">Logout</button>
+        </div>
+
+        <!-- Main Content -->
+        <div class="main-content">
+            <!-- Dashboard View -->
+            <div id="dashboardView" class="view-content">
+                <div class="content-header">
+                    <h1>Dashboard</h1>
+                    <p>Overview of PlusFit platform</p>
+                </div>
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <h3>Total Users</h3>
+                        <div class="stat-value" id="statTotalUsers">0</div>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Subscribed Users</h3>
+                        <div class="stat-value" id="statSubscribedUsers">0</div>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Total PLSC</h3>
+                        <div class="stat-value" id="statTotalPLSC">0</div>
+                    </div>
+                    <div class="stat-card">
+                        <h3>Total Steps</h3>
+                        <div class="stat-value" id="statTotalSteps">0</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Users View -->
+            <div id="usersView" class="view-content hidden">
+                <div class="content-header">
+                    <h1>User Management</h1>
+                    <p>Manage registered users</p>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h2>All Users</h2>
+                    </div>
+                    <div id="usersTableContainer">
+                        <div class="loading">Loading users...</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Settings View -->
+            <div id="settingsView" class="view-content hidden">
+                <div class="content-header">
+                    <h1>App Settings</h1>
+                    <p>Configure rewards and subscription</p>
+                </div>
+                <div class="card">
+                    <form id="settingsForm">
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>Reward Rate (Steps per 1 PLSC)</label>
+                                <input type="number" id="rewardRate" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Subscription Price (₹)</label>
+                                <input type="number" id="subscriptionPrice" required>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>Daily Goal Steps</label>
+                                <input type="number" id="dailyGoalSteps" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Daily Goal Bonus (PLSC)</label>
+                                <input type="number" step="0.01" id="dailyGoalBonus" required>
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-primary">Save Settings</button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Blogs View -->
+            <div id="blogsView" class="view-content hidden">
+                <div class="content-header">
+                    <h1>Blog Management</h1>
+                    <p>Manage blog posts</p>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h2>All Blogs</h2>
+                        <button class="btn btn-primary" onclick="openBlogModal()">Add Blog</button>
+                    </div>
+                    <div id="blogsTableContainer">
+                        <div class="loading">Loading blogs...</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Diet Plans View -->
+            <div id="dietPlansView" class="view-content hidden">
+                <div class="content-header">
+                    <h1>Diet Plan Management</h1>
+                    <p>Manage diet plans</p>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h2>All Diet Plans</h2>
+                        <button class="btn btn-primary" onclick="openDietPlanModal()">Add Diet Plan</button>
+                    </div>
+                    <div id="dietPlansTableContainer">
+                        <div class="loading">Loading diet plans...</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Ads View -->
+            <div id="adsView" class="view-content hidden">
+                <div class="content-header">
+                    <h1>Advertisement Management</h1>
+                    <p>Manage advertisements</p>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h2>All Advertisements</h2>
+                        <button class="btn btn-primary" onclick="openAdModal()">Add Advertisement</button>
+                    </div>
+                    <div id="adsTableContainer">
+                        <div class="loading">Loading advertisements...</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Logs View -->
+            <div id="logsView" class="view-content hidden">
+                <div class="content-header">
+                    <h1>Activity Logs</h1>
+                    <p>Recent platform activity</p>
+                </div>
+                <div class="card">
+                    <div id="logsTableContainer">
+                        <div class="loading">Loading logs...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modals -->
+    <div id="blogModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Add Blog Post</h2>
+                <button class="modal-close" onclick="closeBlogModal()">×</button>
+            </div>
+            <form id="blogForm">
+                <div class="form-group">
+                    <label>Title</label>
+                    <input type="text" id="blogTitle" required>
+                </div>
+                <div class="form-group">
+                    <label>Author</label>
+                    <input type="text" id="blogAuthor" required>
+                </div>
+                <div class="form-group">
+                    <label>Content</label>
+                    <textarea id="blogContent" required></textarea>
+                </div>
+                <div class="form-group">
+                    <label>Image URL (optional)</label>
+                    <input type="url" id="blogImage">
+                </div>
+                <button type="submit" class="btn btn-primary">Create Blog</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="dietPlanModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Add Diet Plan</h2>
+                <button class="modal-close" onclick="closeDietPlanModal()">×</button>
+            </div>
+            <form id="dietPlanForm">
+                <div class="form-group">
+                    <label>Title</label>
+                    <input type="text" id="dietTitle" required>
+                </div>
+                <div class="form-group">
+                    <label>Description</label>
+                    <textarea id="dietDescription" required></textarea>
+                </div>
+                <div class="form-group">
+                    <label>Total Calories</label>
+                    <input type="number" id="dietCalories" required>
+                </div>
+                <div class="form-group">
+                    <label>Meals (JSON format)</label>
+                    <textarea id="dietMeals" placeholder='[{"name":"Breakfast","items":["Oats","Banana"]}]' required></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary">Create Diet Plan</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="adModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Add Advertisement</h2>
+                <button class="modal-close" onclick="closeAdModal()">×</button>
+            </div>
+            <form id="adForm">
+                <div class="form-group">
+                    <label>Title</label>
+                    <input type="text" id="adTitle" required>
+                </div>
+                <div class="form-group">
+                    <label>Description</label>
+                    <textarea id="adDescription" required></textarea>
+                </div>
+                <div class="form-group">
+                    <label>Image URL</label>
+                    <input type="url" id="adImage" required>
+                </div>
+                <div class="form-group">
+                    <label>Link URL (optional)</label>
+                    <input type="url" id="adLink">
+                </div>
+                <button type="submit" class="btn btn-primary">Create Advertisement</button>
+            </form>
+        </div>
+    </div>
+
+    <script src="/static/admin/script.js"></script>
+</body>
+</html>
