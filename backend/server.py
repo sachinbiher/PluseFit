@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -10,11 +10,14 @@ import logging
 from pathlib import Path
 from pydantic import BaseModel, EmailStr
 from typing import List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import bcrypt
 import jwt
 from bson import ObjectId
 from admin_routes import init_admin_routes
+import uuid
+import secrets
+import httpx
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -77,6 +80,16 @@ class LeaderboardUser(BaseModel):
     total_steps: int
     plsc_balance: float
     rank: int
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
+class GoogleAuthRequest(BaseModel):
+    session_id: str
 
 # ==================== HELPER FUNCTIONS ====================
 
@@ -203,6 +216,213 @@ async def get_me(current_user = Depends(get_current_user)):
         "total_steps": current_user["total_steps"],
         "is_subscribed": current_user.get("is_subscribed", False),
         "created_at": current_user["created_at"].isoformat()
+    }
+
+# ==================== PASSWORD RESET ENDPOINTS ====================
+
+@api_router.post("/auth/forgot-password")
+async def forgot_password(request: ForgotPasswordRequest):
+    user = await db.users.find_one({"email": request.email})
+    if not user:
+        # Return success even if user doesn't exist (security best practice)
+        return {"message": "If the email exists, a reset link has been sent"}
+    
+    # Generate reset token
+    reset_token = secrets.token_urlsafe(32)
+    expires_at = datetime.utcnow() + timedelta(hours=1)
+    
+    # Store reset token
+    await db.password_resets.insert_one({
+        "user_id": str(user["_id"]),
+        "email": request.email,
+        "token": reset_token,
+        "expires_at": expires_at,
+        "used": False,
+        "created_at": datetime.utcnow()
+    })
+    
+    # In production, send email with reset link
+    # For now, return the token (in production, this should only go via email)
+    reset_link = f"plusfit://reset-password?token={reset_token}"
+    
+    return {
+        "message": "If the email exists, a reset link has been sent",
+        "reset_link": reset_link  # Remove this in production
+    }
+
+@api_router.post("/auth/reset-password")
+async def reset_password(request: ResetPasswordRequest):
+    # Find valid reset token
+    reset_record = await db.password_resets.find_one({
+        "token": request.token,
+        "used": False,
+        "expires_at": {"$gt": datetime.utcnow()}
+    })
+    
+    if not reset_record:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset token")
+    
+    # Update user password
+    new_password_hash = hash_password(request.new_password)
+    await db.users.update_one(
+        {"_id": ObjectId(reset_record["user_id"])},
+        {"$set": {"password": new_password_hash}}
+    )
+    
+    # Mark token as used
+    await db.password_resets.update_one(
+        {"_id": reset_record["_id"]},
+        {"$set": {"used": True, "used_at": datetime.utcnow()}}
+    )
+    
+    return {"message": "Password reset successful"}
+
+# ==================== GOOGLE OAUTH ENDPOINTS ====================
+# REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
+
+@api_router.post("/auth/google")
+async def google_auth(request: GoogleAuthRequest, response: Response):
+    try:
+        # Exchange session_id for user data from Emergent Auth
+        async with httpx.AsyncClient() as client:
+            auth_response = await client.get(
+                "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+                headers={"X-Session-ID": request.session_id}
+            )
+            
+            if auth_response.status_code != 200:
+                raise HTTPException(status_code=401, detail="Invalid session ID")
+            
+            google_user = auth_response.json()
+        
+        # Check if user exists
+        user = await db.users.find_one({"email": google_user["email"]})
+        
+        if user:
+            # Update user info if changed
+            await db.users.update_one(
+                {"email": google_user["email"]},
+                {"$set": {
+                    "name": google_user["name"],
+                    "picture": google_user.get("picture"),
+                    "last_login": datetime.now(timezone.utc)
+                }}
+            )
+            user_id = str(user["_id"])
+        else:
+            # Create new user with Google info
+            new_user = {
+                "name": google_user["name"],
+                "email": google_user["email"],
+                "picture": google_user.get("picture"),
+                "plsc_balance": 0.25,  # Welcome bonus
+                "total_steps": 0,
+                "is_subscribed": False,
+                "subscription_end": None,
+                "created_at": datetime.now(timezone.utc),
+                "last_login": datetime.now(timezone.utc),
+                "auth_provider": "google"
+            }
+            result = await db.users.insert_one(new_user)
+            user_id = str(result.inserted_id)
+            
+            # Create registration bonus transaction
+            await create_transaction(
+                user_id=user_id,
+                trans_type="bonus",
+                amount=0.25,
+                description="Registration bonus (Google Sign-In)",
+                balance_after=0.25
+            )
+        
+        # Create session token
+        session_token = google_user["session_token"]
+        expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+        
+        # Store session in database
+        await db.user_sessions.insert_one({
+            "user_id": user_id,
+            "session_token": session_token,
+            "expires_at": expires_at,
+            "created_at": datetime.now(timezone.utc)
+        })
+        
+        # Set httpOnly cookie
+        response.set_cookie(
+            key="session_token",
+            value=session_token,
+            httponly=True,
+            secure=True,
+            samesite="none",
+            path="/",
+            max_age=7 * 24 * 60 * 60  # 7 days
+        )
+        
+        # Get fresh user data
+        user = await db.users.find_one({"_id": ObjectId(user_id)})
+        
+        return {
+            "message": "Google sign-in successful",
+            "token": session_token,  # Also return in body for mobile app
+            "user": {
+                "id": user_id,
+                "name": user["name"],
+                "email": user["email"],
+                "plsc_balance": user["plsc_balance"],
+                "total_steps": user["total_steps"],
+                "is_subscribed": user.get("is_subscribed", False),
+                "picture": user.get("picture")
+            }
+        }
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Google authentication failed: {str(e)}")
+
+@api_router.get("/auth/session-check")
+async def check_session(request: Request):
+    """Check if user has valid session from cookie or Authorization header"""
+    # Try cookie first
+    session_token = request.cookies.get("session_token")
+    
+    # Fallback to Authorization header
+    if not session_token:
+        auth_header = request.headers.get("Authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            session_token = auth_header.split(" ")[1]
+    
+    if not session_token:
+        raise HTTPException(status_code=401, detail="No session found")
+    
+    # Find session in database
+    session = await db.user_sessions.find_one({"session_token": session_token})
+    
+    if not session:
+        raise HTTPException(status_code=401, detail="Invalid session")
+    
+    # Check expiry
+    expires_at = session["expires_at"]
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=401, detail="Session expired")
+    
+    # Get user data
+    user = await db.users.find_one({"_id": ObjectId(session["user_id"])})
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    return {
+        "id": str(user["_id"]),
+        "name": user["name"],
+        "email": user["email"],
+        "plsc_balance": user["plsc_balance"],
+        "total_steps": user["total_steps"],
+        "is_subscribed": user.get("is_subscribed", False),
+        "picture": user.get("picture")
     }
 
 # ==================== STEPS ENDPOINTS ====================
