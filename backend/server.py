@@ -1,5 +1,7 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -564,6 +566,28 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+# Mount static files for landing page
+WEBSITE_DIR = Path(__file__).parent.parent / "website"
+if WEBSITE_DIR.exists():
+    app.mount("/static/landing", StaticFiles(directory=str(WEBSITE_DIR / "landing")), name="landing")
+    app.mount("/static/admin", StaticFiles(directory=str(WEBSITE_DIR / "admin")), name="admin")
+
+# Serve landing page
+@app.get("/")
+async def serve_landing_page():
+    landing_file = WEBSITE_DIR / "landing" / "index.html"
+    if landing_file.exists():
+        return FileResponse(landing_file)
+    return {"message": "PlusFit API", "version": "1.0.0"}
+
+# Serve admin dashboard
+@app.get("/admin")
+async def serve_admin_dashboard():
+    admin_file = WEBSITE_DIR / "admin" / "index.html"
+    if admin_file.exists():
+        return FileResponse(admin_file)
+    return {"message": "Admin dashboard not found"}
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
